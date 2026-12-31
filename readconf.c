@@ -2949,7 +2949,7 @@ fill_default_options(Options * options)
 #ifdef WINDOWS
 	char* def_cipher = NULL, * def_mac = NULL, * def_kex = NULL, * def_key = NULL, * def_sig = NULL;
 #else
-	char* def_cipher, def_mac, def_kex, def_key, def_sig;
+	char *def_cipher, *def_mac, *def_kex, *def_key, *def_sig;
 #endif /* WINDOWS */
 	int ret = -1, r;
 
