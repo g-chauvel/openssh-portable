@@ -1,4 +1,4 @@
-#	$OpenBSD: channel-timeout.sh,v 1.3 2026/07/21 06:18:23 djm Exp $
+#	$OpenBSD: channel-timeout.sh,v 1.4 2026/11/29 05:18:25 djm Exp $
 #	Placed in the Public Domain.
 
 tid="channel timeout"
@@ -133,6 +133,17 @@ if [ "$os" != "windows" ]; then
 		close_mux
 	fi
 fi
+
+verbose "client timeout in mux proxy mode"
+cp $OBJ/sshd_proxy.orig $OBJ/sshd_proxy
+open_mux
+${SSH} -F $OBJ/ssh_proxy -oControlPath=$MUXPATH -Oproxy \
+    -oChannelTimeout=session=1 somehost "sleep 5 ; exit 23"
+r=$?
+if [ $r -ne 255 ]; then
+	fail "ssh returned unexpected error code $r"
+fi
+close_mux
 
 # Set up a "slow sftp server" that sleeps before executing the real one.
 cat > $OBJ/slow-sftp-server.sh << _EOF

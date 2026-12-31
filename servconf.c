@@ -1,4 +1,4 @@
-/* $OpenBSD: servconf.c,v 1.458 2026/10/03 00:46:58 djm Exp $ */
+/* $OpenBSD: servconf.c,v 1.468 2026/12/18 02:48:31 djm Exp $ */
 /*
  * Copyright (c) 1995 Tatu Ylonen <ylo@cs.hut.fi>, Espoo, Finland
  *                    All rights reserved
@@ -288,7 +288,7 @@ fill_default_server_options(ServerOptions *options)
 		logit("StreamlocalForwarding is not supported on this system");
 	options->allow_streamlocal_forwarding = 0;
 	if (options->fwd_opts.gateway_ports != -1 &&
-	    options->fwd_opts.gateway_ports == 0)
+	    options->fwd_opts.gateway_ports != 0)
 		logit("GatewayPorts is not supported on this system");
 	options->fwd_opts.gateway_ports = 0;
 #endif
@@ -342,6 +342,8 @@ fill_default_server_options(ServerOptions *options)
 		    _PATH_HOST_ED25519_KEY_FILE, 0);
 		servconf_add_hostkey("[default]", 0, options,
 		    _PATH_HOST_MLDSA44_ED25519_KEY_FILE, 0);
+		servconf_add_hostkey("[default]", 0, options,
+		    _PATH_HOST_MLDSA87_P384_KEY_FILE, 0);
 	}
 	/* No certificates by default */
 	if (options->num_ports == 0)
@@ -962,7 +964,7 @@ match_cfg_line(const char *full_line, int *acp, char ***avp,
 			}
 			if (ci->host == NULL)
 				match_test_missing_fatal("Host", "host");
-			if (match_hostname(ci->host, arg) != 1)
+			if (match_remote_hostname(ci->host, arg) != 1)
 				result = 0;
 			else
 				debug("connection from %.100s matched 'Host "
@@ -1137,6 +1139,7 @@ static const struct multistate multistate_keepalives[] = {
 	{ "no",				SSH_KEEPALIVES_OFF },
 	{ "transport",			SSH_KEEPALIVES_TRANSPORT },
 	{ "all",			SSH_KEEPALIVES_ALL },
+	{ NULL, -1 }
 };
 static const struct multistate multistate_warnweakcrypto[] = {
 	{ "true",			1 },
@@ -1148,6 +1151,26 @@ static const struct multistate multistate_warnweakcrypto[] = {
 };
 
 static int
+parse_int_list(const char *arg, int *vals, size_t maxvals)
+{
+	char *copy, *cp, *tok;
+	size_t n = 0;
+
+	if (arg == NULL || *arg == '\0')
+		return -1;
+	cp = copy = xstrdup(arg);
+	while ((tok = strsep(&cp, ":")) != NULL) {
+		if (n >= maxvals || atoi_err(tok, &vals[n]) != NULL) {
+			free(copy);
+			return -1;
+		}
+		n++;
+	}
+	free(copy);
+	return (int)n;
+}
+
+static int
 process_server_config_line_depth(ServerOptions *options, char *line,
     const char *filename, int linenum, int *activep,
     struct connection_info *connectinfo, int *inc_flags, int depth,
@@ -1155,6 +1178,7 @@ process_server_config_line_depth(ServerOptions *options, char *line,
 {
 	char *str, ***chararrayptr, **charptr, *arg, *arg2, *p, *keyword;
 	int cmdline = 0, *intptr, value, value2, value3, n, port, oactive, r;
+	int vals[3];
 	double dvalue, *doubleptr = NULL;
 	int ca_only = 0, found = 0;
 	SyslogFacility *log_facility_ptr;
@@ -1450,7 +1474,7 @@ process_server_config_line_depth(ServerOptions *options, char *line,
 	case sPubkeyAuthOptions:
 		intptr = &options->pubkey_auth_options;
 		value = 0;
-		value2 = -1;
+		value2 = DEFAULT_AUTH_FAIL_MAX;
 		while ((arg = argv_next(&ac, &av)) != NULL) {
 			if (strcasecmp(arg, "none") == 0)
 				continue;
@@ -1955,13 +1979,16 @@ process_server_config_line_depth(ServerOptions *options, char *line,
 			fatal("%s line %d: %s missing argument.",
 			    filename, linenum, keyword);
 		/* begin:rate:max */
-		if ((n = sscanf(arg, "%d:%d:%d",
-		    &value, &value2, &value3)) == 3) {
+		n = parse_int_list(arg, vals, 3);
+		if (n == 3) {
+			value = vals[0];
+			value2 = vals[1];
+			value3 = vals[2];
 			if (value > value3 || value2 > 100 || value2 < 1)
 				fatal("%s line %d: Invalid %s spec.",
 				    filename, linenum, keyword);
 		} else if (n == 1) {
-			value3 = value;
+			value = value3 = vals[0];
 			value2 = -1;
 		} else {
 			fatal("%s line %d: Invalid %s spec.",
@@ -1982,12 +2009,15 @@ process_server_config_line_depth(ServerOptions *options, char *line,
 		if (!arg || *arg == '\0')
 			fatal("%s line %d: %s missing argument.",
 			    filename, linenum, keyword);
-		switch (n = sscanf(arg, "%d:%d", &value, &value2)) {
+		value2 = 0;
+		switch (n = parse_int_list(arg, vals, 2)) {
 		case 2:
+			value2 = vals[1];
 			if (value2 < 0 || value2 > 128)
 				n = -1;
 			/* FALLTHROUGH */
 		case 1:
+			value = vals[0];
 			if (value < 0 || value > 32)
 				n = -1;
 		}
@@ -2103,12 +2133,16 @@ process_server_config_line_depth(ServerOptions *options, char *line,
 				}
 				if (*activep && *doubleptr < 0.0) {
 					*doubleptr = dvalue;
-					options->per_source_penalty.enabled = 1;
+					/* implicitly enable unless already set */
+					if (options->per_source_penalty.enabled == -1)
+						options->per_source_penalty.enabled = 1;
 				}
 			} else if (intptr != NULL) {
 				if (*activep && *intptr == -1) {
 					*intptr = value;
-					options->per_source_penalty.enabled = 1;
+					/* implicitly enable unless already set */
+					if (options->per_source_penalty.enabled == -1)
+						options->per_source_penalty.enabled = 1;
 				}
 			} else {
 				fatal_f("%s line %d: internal error",
@@ -2318,7 +2352,8 @@ process_server_config_line_depth(ServerOptions *options, char *line,
 #ifdef WINDOWS
 			convertToForwardslash(arg);
 #endif // WINDOWS
-			if ((r = glob(arg, 0, NULL, &gbuf)) != 0) {
+			if ((r = glob(arg, 0, include_glob_error,
+			    &gbuf)) != 0) {
 				if (r != GLOB_NOMATCH) {
 					fatal("%s line %d: include \"%s\" glob "
 					    "failed", filename, linenum, arg);
@@ -2638,7 +2673,7 @@ process_server_config_line_depth(ServerOptions *options, char *line,
 		if ((value = ssh_digest_alg_by_name(arg)) == -1)
 			fatal("%.200s line %d: Invalid %s algorithm \"%s\".",
 			    filename, linenum, keyword, arg);
-		if (*activep)
+		if (*activep && options->fingerprint_hash == -1)
 			options->fingerprint_hash = value;
 		break;
 
@@ -2704,7 +2739,7 @@ process_server_config_line_depth(ServerOptions *options, char *line,
 		/* peek at first arg for "none" so we can reuse parse_time */
 		if (av[0] != NULL && strcasecmp(av[0], "none") == 0) {
 			(void)argv_next(&ac, &av); /* consume arg */
-			if (*activep)
+			if (*activep && *intptr == -1)
 				*intptr = 0;
 			break;
 		}
@@ -4173,9 +4208,22 @@ copy_set_server_options(ServerOptions *dst, ServerOptions *src, int preauth)
 			v = NULL; \
 		} \
 	} while(0)
+#define CLEAR_ON_NONE_ARRAY(v, nv, none) \
+	do { \
+		if (dst->nv == 1 && \
+		    strcasecmp(dst->v[0], none) == 0) { \
+			free(dst->v[0]); \
+			free(dst->v); \
+			dst->v = NULL; \
+			dst->nv = 0; \
+		} \
+	} while (0)
 	CLEAR_ON_NONE(dst->authorized_principals_file);
 	CLEAR_ON_NONE(dst->trusted_user_ca_keys);
 	CLEAR_ON_NONE(dst->banner);
+	CLEAR_ON_NONE_ARRAY(channel_timeouts, num_channel_timeouts, "none");
+	CLEAR_ON_NONE_ARRAY(revoked_keys_files, num_revoked_keys_files, "none");
+#undef CLEAR_ON_NONE_ARRAY
 
 	/*
 	 * The only things that should be below this point are string options

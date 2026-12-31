@@ -460,6 +460,7 @@
     <ClCompile Include="..\..\..\kexmlkem768ecdh.c" />
     <ClCompile Include="..\..\..\libcrux-mlkem-mldsa.c" />
     <ClCompile Include="..\..\..\ssh-mldsa-eddsa.c" />
+    <ClCompile Include="..\..\..\ssh-mldsa-ecdsa.c" />
     <ClCompile Include="..\win32compat\spawn-ext.c" />
   </ItemGroup>
   <ItemGroup>

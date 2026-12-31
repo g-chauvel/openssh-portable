@@ -1,4 +1,4 @@
-/* $OpenBSD: log.c,v 1.67 2026/02/14 00:18:34 jsg Exp $ */
+/* $OpenBSD: log.c,v 1.69 2026/12/18 12:01:19 djm Exp $ */
 /*
  * Author: Tatu Ylonen <ylo@cs.hut.fi>
  * Copyright (c) 1995 Tatu Ylonen <ylo@cs.hut.fi>, Espoo, Finland
@@ -69,13 +69,12 @@ static char **log_verbose;
 static size_t nlog_verbose;
 extern char *__progname;
 
+/* strnvis(3) options applied to log messages */
+#define LOG_VIS	(VIS_CSTYLE|VIS_NL|VIS_TAB|VIS_OCTAL)
 #ifdef WINDOWS
-#define LOG_SYSLOG_VIS	(VIS_CSTYLE|VIS_NL|VIS_TAB|VIS_OCTAL|VIS_LOG_UTF16)
-#else
-#define LOG_SYSLOG_VIS	(VIS_CSTYLE|VIS_NL|VIS_TAB|VIS_OCTAL)
+/* keep UTF-8 readable in the event log and the log file */
+#define LOG_SYSLOG_VIS	(LOG_VIS|VIS_LOG_UTF16)
 #endif
-
-#define LOG_STDERR_VIS	(VIS_SAFE|VIS_OCTAL)
 
 /* textual representation of log-facilities/levels */
 
@@ -350,7 +349,7 @@ do_log(LogLevel level, int force, const char *suffix, const char *fmt,
 	struct syslog_data sdata = SYSLOG_DATA_INIT;
 #endif
 	char msgbuf[MSGBUFSIZ];
-	char fmtbuf[MSGBUFSIZ];
+	char fmtbuf[MSGBUFSIZ * 4], outbuf[sizeof(fmtbuf) + 128];
 	char *txt = NULL;
 	int pri = LOG_INFO;
 	int saved_errno = errno;
@@ -404,8 +403,12 @@ do_log(LogLevel level, int force, const char *suffix, const char *fmt,
 		snprintf(fmtbuf, sizeof(fmtbuf), "%s: %s", msgbuf, suffix);
 		strlcpy(msgbuf, fmtbuf, sizeof(msgbuf));
 	}
+#ifdef WINDOWS
 	strnvis(fmtbuf, msgbuf, sizeof(fmtbuf),
-	    log_on_stderr ? LOG_STDERR_VIS : LOG_SYSLOG_VIS);
+	    log_on_stderr ? LOG_VIS : LOG_SYSLOG_VIS);
+#else
+	strnvis(fmtbuf, msgbuf, sizeof(fmtbuf), LOG_VIS);
+#endif
 	if (log_handler != NULL) {
 		/* Avoid recursion */
 		tmp_handler = log_handler;
@@ -414,19 +417,18 @@ do_log(LogLevel level, int force, const char *suffix, const char *fmt,
 		tmp_handler(level, force, msgbuf, log_handler_ctx);
 		log_handler = tmp_handler;
 	} else if (log_on_stderr) {
-		snprintf(msgbuf, sizeof msgbuf, "%s%s%.*s\r\n",
+		snprintf(outbuf, sizeof(outbuf), "%s%s%s\r\n",
 		    (log_on_stderr > 1) ? progname : "",
-		    (log_on_stderr > 1) ? ": " : "",
-		    (int)sizeof msgbuf - 3, fmtbuf);
-		(void)write(log_stderr_fd, msgbuf, strlen(msgbuf));
+		    (log_on_stderr > 1) ? ": " : "", fmtbuf);
+		(void)write(log_stderr_fd, outbuf, strlen(outbuf));
 	} else {
 #if defined(HAVE_OPENLOG_R) && defined(SYSLOG_DATA_INIT)
 		openlog_r(progname, LOG_PID, log_facility, &sdata);
-		syslog_r(pri, &sdata, "%.500s", fmtbuf);
+		syslog_r(pri, &sdata, "%s", fmtbuf);
 		closelog_r(&sdata);
 #else
 		openlog(progname, LOG_PID, log_facility);
-		syslog(pri, "%.500s", fmtbuf); // CodeQL [SM01733] false positive: not a format call
+		syslog(pri, "%s", fmtbuf); // CodeQL [SM01733] false positive: not a format call
 		closelog();
 #endif
 	}
@@ -442,6 +444,44 @@ sshlog(const char *file, const char *func, int line, int showfunc,
 	va_start(args, fmt);
 	sshlogv(file, func, line, showfunc, level, suffix, fmt, args);
 	va_end(args);
+}
+
+/*
+ * Log a multi-line message one line at a time so each line is still filtered
+ * through LOG_VIS (preventing CR/control-char injection).
+ */
+void
+sshlog_multiline(const char *file, const char *func, int line, int showfunc,
+    LogLevel level, const char *suffix, const char *fmt, ...)
+{
+	va_list args;
+	char *msg = NULL, *cp, *l;
+	size_t len;
+	int saved_errno = errno;
+
+	/* short circuit processing early if we're not going to log anything */
+	if (nlog_verbose == 0 && level > log_level)
+		return;
+
+	va_start(args, fmt);
+	if (vasprintf(&msg, fmt, args) == -1) {
+		va_end(args);
+		errno = saved_errno;
+		return;
+	}
+	va_end(args);
+
+	len = strlen(msg);
+	if (len > 0 && msg[len - 1] == '\n')
+		msg[len - 1] = '\0';
+
+	cp = msg;
+	while ((l = strsep(&cp, "\n")) != NULL) {
+		sshlog(file, func, line, showfunc, level,
+		    cp == NULL ? suffix : NULL, "%s", l);
+	}
+	free(msg);
+	errno = saved_errno;
 }
 
 void
