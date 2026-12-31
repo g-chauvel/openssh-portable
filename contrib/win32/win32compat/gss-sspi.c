@@ -1121,7 +1121,7 @@ gss_display_status(_In_ OM_uint32 * minor_status, _In_ OM_uint32 status_value, _
  */
 
 static int 
-ssh_gssapi_krb5_userok(ssh_gssapi_client *client, char *name)
+ssh_gssapi_krb5_userok(ssh_gssapi_client *client, struct passwd *pw)
 {
 	/*
 	 * This check is important since it makes sure that the username string
@@ -1129,16 +1129,15 @@ ssh_gssapi_krb5_userok(ssh_gssapi_client *client, char *name)
 	 * via SSPI.  If this check fails, the authentication process will move
 	 * onto the next available method.
 	 */
-	struct passwd * user = getpwnam(name);
-	if (user == NULL)
+	if (pw == NULL || pw->pw_name == NULL)
 	{
-		error("sspi getpwnam failed to get user from user-provided, resolved user '%s'", name);
+		error("sspi no resolved user for the user-provided name");
 		return 0;
 	}
-	if (_stricmp(client->displayname.value, user->pw_name) != 0) {
+	if (_stricmp(client->displayname.value, pw->pw_name) != 0) {
 		/* check failed */
-		debug("sspi user '%s' did not match user-provided, resolved user '%s'", 
-			(char *) client->displayname.value, name);
+		debug("sspi user '%s' did not match user-provided, resolved user '%s'",
+			(char *) client->displayname.value, pw->pw_name);
 		return 0;
 	}
 

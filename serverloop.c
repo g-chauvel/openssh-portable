@@ -901,7 +901,7 @@ server_input_global_request(int type, uint32_t seq, struct ssh *ssh)
 static int
 server_input_channel_req(int type, uint32_t seq, struct ssh *ssh)
 {
-	Channel *c;
+	Channel *c = NULL;
 	int r, success = 0;
 	char *rtype = NULL;
 	u_char want_reply = 0;

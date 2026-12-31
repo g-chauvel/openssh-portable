@@ -5,5 +5,6 @@
 #define ctime w32_ctime
 
 struct tm *localtime_r(const time_t *, struct tm *);
+struct tm *gmtime_r(const time_t *, struct tm *);
 struct tm *w32_localtime(const time_t* sourceTime);
 char *w32_ctime(const time_t* sourceTime);

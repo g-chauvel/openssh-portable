@@ -3,6 +3,7 @@
 #include SYS_TYPES_H
 
 typedef _dev_t dev_t;
+typedef _ino_t ino_t;
 typedef long long off_t;
 typedef unsigned int uid_t;
 typedef unsigned int gid_t;

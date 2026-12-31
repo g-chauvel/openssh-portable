@@ -22,7 +22,9 @@
 #include <arpa/inet.h>
 
 #include <errno.h>
+#ifdef HAVE_IFADDRS_H
 #include <ifaddrs.h>
+#endif
 #include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>

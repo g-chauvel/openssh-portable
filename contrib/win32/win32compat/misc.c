@@ -1488,6 +1488,12 @@ localtime_r(const time_t *timep, struct tm *result)
 }
 
 struct tm *
+gmtime_r(const time_t *timep, struct tm *result)
+{
+	return gmtime_s(result, timep) == 0 ? result : NULL;
+}
+
+struct tm *
 w32_localtime(const time_t* sourceTime)
 {
 	struct tm* destTime = (struct tm*)malloc(sizeof(struct tm));
