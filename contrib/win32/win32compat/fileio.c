@@ -794,10 +794,14 @@ fileio_write(struct w32_io* pio, const void *buf, size_t max_bytes)
 	if (w32_io_is_blocking(pio)) {
 		while (pio->write_details.pending) {
 			if (wait_for_any_event(NULL, 0, INFINITE) == -1) {
-				/* if interrupted but write has completed, we are good*/
-				if ((errno != EINTR) || (pio->write_details.pending))
+				/*
+				 * The data is already queued: report it as written.
+				 * Failing with EINTR would make the caller send it twice.
+				 */
+				if (errno != EINTR)
 					return -1;
 				errno = 0;
+				break;
 			}
 		}
 	}
